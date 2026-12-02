@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Multi-tenant SaaS</title><link rel="stylesheet" href="theme.css"></head><body>
+<header><h1>Multi-tenant SaaS starter</h1><span class="sub">Two tenants, roles, seat limits, metered billing and a tamper-evident audit log. Pick who you are and try things.</span></header>
+<main><div class="panel"><div class="row"><label>Tenant <select id="t"></select></label><label>Acting as <select id="u"></select></label></div><div class="row" style="margin-top:8px"><button id="w">Write data</button><button id="r">Read data</button><button id="inv">Invite viewer</button><button id="bill">View invoice</button><button id="up">Upgrade to pro</button><button id="m">Make 500 API calls</button></div>
+<div class="row" style="margin-top:8px"><button id="aud">Show audit log</button><button id="tam">Tamper with log, then verify</button></div><pre id="o" style="margin-top:10px;max-height:340px;overflow:auto"></pre></div>
+<p class="mut">Source: <a href="https://github.com/princ09/multi-tenant-saas-starter">github.com/princ09/multi-tenant-saas-starter</a></p></main>
+<script type="module">
+import {Platform} from './saas.js'; const $=i=>document.getElementById(i), p=new Platform(); const A=p.createTenant('Acme','alice@acme.com','pro'), B=p.createTenant('Beta','bob@beta.com');
+p.invite(A,'alice@acme.com','mia@acme.com','member'); p.invite(A,'alice@acme.com','vic@acme.com','viewer');
+const who={[A]:['alice@acme.com (owner)','mia@acme.com (member)','vic@acme.com (viewer)','bob@beta.com (other tenant!)'],[B]:['bob@beta.com (owner)','alice@acme.com (other tenant!)']};
+function fill(){ $('u').innerHTML=who[$('t').value].map(x=>`<option value="${x.split(' ')[0]}">${x}</option>`).join(''); } $('t').innerHTML=`<option value="${A}">Acme (pro)</option><option value="${B}">Beta (free)</option>`; $('t').onchange=fill; fill();
+const out=m=>{$('o').textContent=m+'\n'+$('o').textContent;}; const T=f=>()=>{ try{ out('OK  '+JSON.stringify(f($('t').value,$('u').value)??'done')); }catch(e){ out('ERR '+e.message); } };
+$('w').onclick=T((t,u)=>p.write(t,u,'note','hello')); $('r').onclick=T((t,u)=>p.read(t,u,'note')); $('inv').onclick=T((t,u)=>p.invite(t,u,'new'+Math.random().toString(36).slice(2,5)+'@x.com','viewer')); $('bill').onclick=T((t,u)=>p.invoice(t,u)); $('up').onclick=T((t,u)=>p.changePlan(t,u,'pro'));
+$('m').onclick=T((t,u)=>{ for(let i=0;i<500;i++) p.write(t,u,'k'+i,i); return '500 writes'; }); $('aud').onclick=T((t,u)=>p.auditFor(t,u).slice(-8).map(e=>`#${e.seq} ${e.actor} ${e.action} ${JSON.stringify(e.detail)} ${e.hash}`));
+$('tam').onclick=()=>{ if(p.audit.length>1) p.audit[1].actor='mallory'; out('verify after tampering: '+JSON.stringify(p.verifyAudit())); };
+</script></body></html>

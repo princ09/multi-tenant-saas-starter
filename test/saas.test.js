@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Platform } from '../docs/saas.js';
+const setup = () => { const p = new Platform(); const a = p.createTenant('Acme', 'alice@acme.com', 'pro'), b = p.createTenant('Beta', 'bob@beta.com'); return { p, a, b }; };
+test('tenant isolation: members of one tenant cannot touch another', () => { const { p, a, b } = setup(); p.write(a, 'alice@acme.com', 'k', 1); assert.throws(() => p.read(a, 'bob@beta.com', 'k'), /forbidden/); assert.throws(() => p.write(b, 'alice@acme.com', 'k', 2), /forbidden/); assert.equal(p.read(b, 'bob@beta.com', 'k'), undefined); });
+test('role permissions', () => { const { p, a } = setup(); p.invite(a, 'alice@acme.com', 'v@acme.com', 'viewer'); p.invite(a, 'alice@acme.com', 'm@acme.com', 'member'); p.invite(a, 'alice@acme.com', 'ad@acme.com', 'admin');
+  assert.throws(() => p.write(a, 'v@acme.com', 'k', 1), /forbidden/); p.write(a, 'm@acme.com', 'k', 1); assert.equal(p.read(a, 'v@acme.com', 'k'), 1); assert.throws(() => p.invite(a, 'm@acme.com', 'x@acme.com', 'viewer'), /forbidden/);
+  assert.throws(() => p.invoice(a, 'ad@acme.com'), /forbidden/, 'admin cannot see billing'); assert.ok(p.invoice(a, 'alice@acme.com')); assert.throws(() => p.invite(a, 'alice@acme.com', 'x@acme.com', 'owner'), /invalid role/); });
+test('seat limits and downgrade guard', () => { const { p, b } = setup(); p.invite(b, 'bob@beta.com', '1@b.com', 'member'); p.invite(b, 'bob@beta.com', '2@b.com', 'member'); assert.throws(() => p.invite(b, 'bob@beta.com', '3@b.com', 'member'), /seat limit/);
+  p.changePlan(b, 'bob@beta.com', 'pro'); p.invite(b, 'bob@beta.com', '3@b.com', 'member'); assert.throws(() => p.changePlan(b, 'bob@beta.com', 'free'), /too many/); });
+test('free plan hard quota; pro plan bills overage in integer cents', () => { const { p, a, b } = setup(); for (let i = 0; i < 1000; i++) p.write(b, 'bob@beta.com', 'k', i); assert.throws(() => p.write(b, 'bob@beta.com', 'k', 0), /quota/);
+  for (let i = 0; i < 100500; i++) p.write(a, 'alice@acme.com', 'k', i); const inv = p.invoice(a, 'alice@acme.com'); assert.equal(inv.overageCalls, 500); assert.equal(inv.overage, 50); assert.equal(inv.total, 4950); });
+test('owner cannot be removed; removed member loses access', () => { const { p, a } = setup(); p.invite(a, 'alice@acme.com', 'm@acme.com', 'member'); assert.throws(() => p.removeMember(a, 'alice@acme.com', 'alice@acme.com'), /owner/); p.removeMember(a, 'alice@acme.com', 'm@acme.com'); assert.throws(() => p.read(a, 'm@acme.com', 'k'), /forbidden/); });
+test('audit log is per-tenant, records denials, and detects tampering', () => { const { p, a, b } = setup(); p.write(a, 'alice@acme.com', 'k', 1); try { p.read(a, 'eve@x.com', 'k'); } catch {} assert.ok(p.auditFor(a, 'alice@acme.com').some(e => e.action === 'access.denied')); assert.ok(p.auditFor(a, 'alice@acme.com').every(e => e.tenantId === a)); assert.equal(p.verifyAudit().ok, true);
+  p.audit[1].actor = 'mallory'; assert.deepEqual(p.verifyAudit(), { ok: false, brokenAt: 2 }); });
